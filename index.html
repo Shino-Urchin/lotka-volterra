@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>捕食者・被食者 個体数シミュレーション</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background-color: #f8fafc; }
+        .slider-container { display: flex; flex-direction: column; gap: 0.5rem; }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div class="max-w-6xl mx-auto">
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-slate-800">ロトカ・ヴォルテラ 生態系シミュレーター</h1>
+            <p class="text-slate-600 mt-2">被食者（ウサギ）と捕食者（キツネ）の個体数バランスをシミュレートします。</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-4 gap-8">
+            <!-- Controls -->
+            <div class="lg:col-span-1 bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                <h2 class="text-xl font-semibold mb-4 border-b pb-2">パラメータ設定</h2>
+                
+                <div class="space-y-6">
+                    <div class="slider-container">
+                        <label class="text-sm font-medium text-slate-700">被食者の増加率 (α): <span id="val-alpha" class="text-blue-600 font-bold">0.10</span></label>
+                        <input type="range" id="alpha" min="0.01" max="0.5" step="0.01" value="0.1" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer">
+                    </div>
+
+                    <div class="slider-container">
+                        <label class="text-sm font-medium text-slate-700">捕食される効率 (β): <span id="val-beta" class="text-blue-600 font-bold">0.02</span></label>
+                        <input type="range" id="beta" min="0.001" max="0.1" step="0.001" value="0.02" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer">
+                    </div>
+
+                    <div class="slider-container">
+                        <label class="text-sm font-medium text-slate-700">捕食者の増加効率 (δ): <span id="val-delta" class="text-red-600 font-bold">0.01</span></label>
+                        <input type="range" id="delta" min="0.001" max="0.1" step="0.001" value="0.01" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer">
+                    </div>
+
+                    <div class="slider-container">
+                        <label class="text-sm font-medium text-slate-700">捕食者の自然死亡率 (γ): <span id="val-gamma" class="text-red-600 font-bold">0.10</span></label>
+                        <input type="range" id="gamma" min="0.01" max="0.5" step="0.01" value="0.1" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer">
+                    </div>
+
+                    <div class="pt-4 space-y-2">
+                        <button id="reset-btn" class="w-full bg-slate-800 text-white py-2 rounded-lg hover:bg-slate-700 transition">デフォルトに戻す</button>
+                    </div>
+                </div>
+
+                <div class="mt-8 p-4 bg-slate-50 rounded-lg text-xs text-slate-500 leading-relaxed">
+                    <p class="font-bold mb-1">モデル式:</p>
+                    <p>dX/dt = αX - βXY</p>
+                    <p>dY/dt = δXY - γY</p>
+                    <p class="mt-2">※ X:被食者, Y:捕食者</p>
+                </div>
+            </div>
+
+            <!-- Visualizations -->
+            <div class="lg:col-span-3 space-y-8">
+                <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                    <h2 class="text-lg font-semibold mb-4">時間経過による個体数推移</h2>
+                    <div class="relative h-[300px]">
+                        <canvas id="timeSeriesChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                    <h2 class="text-lg font-semibold mb-4">相平面図 (被食者 vs 捕食者)</h2>
+                    <div class="relative h-[300px]">
+                        <canvas id="phasePortraitChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // DOM Elements
+        const sliders = ['alpha', 'beta', 'delta', 'gamma'];
+        const values = {};
+        sliders.forEach(id => {
+            values[id] = document.getElementById(id);
+            const display = document.getElementById(`val-${id}`);
+            values[id].addEventListener('input', () => {
+                display.innerText = parseFloat(values[id].value).toFixed(2);
+                updateSimulation();
+            });
+        });
+
+        document.getElementById('reset-btn').addEventListener('click', () => {
+            values.alpha.value = 0.1;
+            values.beta.value = 0.02;
+            values.delta.value = 0.01;
+            values.gamma.value = 0.1;
+            sliders.forEach(id => {
+                document.getElementById(`val-${id}`).innerText = parseFloat(values[id].value).toFixed(2);
+            });
+            updateSimulation();
+        });
+
+        // Chart.js Setup
+        const tsCtx = document.getElementById('timeSeriesChart').getContext('2d');
+        const phaseCtx = document.getElementById('phasePortraitChart').getContext('2d');
+
+        let timeSeriesChart = new Chart(tsCtx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: '被食者 (Rabbit)',
+                        borderColor: '#3b82f6',
+                        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                        data: [],
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        fill: true
+                    },
+                    {
+                        label: '捕食者 (Fox)',
+                        borderColor: '#ef4444',
+                        backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                        data: [],
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        fill: true
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    x: { title: { display: true, text: '時間' } },
+                    y: { beginAtZero: true, title: { display: true, text: '個体数' } }
+                }
+            }
+        });
+
+        let phasePortraitChart = new Chart(phaseCtx, {
+            type: 'scatter',
+            data: {
+                datasets: [{
+                    label: '軌跡',
+                    borderColor: '#8b5cf6',
+                    data: [],
+                    showLine: true,
+                    borderWidth: 2,
+                    pointRadius: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    x: { beginAtZero: true, title: { display: true, text: '被食者数' } },
+                    y: { beginAtZero: true, title: { display: true, text: '捕食者数' } }
+                },
+                plugins: {
+                    legend: { display: false }
+                }
+            }
+        });
+
+        function updateSimulation() {
+            const alpha = parseFloat(values.alpha.value);
+            const beta = parseFloat(values.beta.value);
+            const delta = parseFloat(values.delta.value);
+            const gamma = parseFloat(values.gamma.value);
+
+            let x = 10; // Initial Preys
+            let y = 5;  // Initial Predators
+            const dt = 0.1;
+            const steps = 1000;
+
+            const xData = [];
+            const yData = [];
+            const labels = [];
+            const phaseData = [];
+
+            for (let i = 0; i < steps; i++) {
+                xData.push(x);
+                yData.push(y);
+                labels.push((i * dt).toFixed(1));
+                phaseData.push({ x: x, y: y });
+
+                // Runge-Kutta 4th order or simple Euler (Euler here for simplicity)
+                const dx = (alpha * x - beta * x * y) * dt;
+                const dy = (delta * x * y - gamma * y) * dt;
+
+                x += dx;
+                y += dy;
+
+                // Prevention of negative values
+                if (x < 0) x = 0;
+                if (y < 0) y = 0;
+            }
+
+            // Update Time Series
+            timeSeriesChart.data.labels = labels;
+            timeSeriesChart.data.datasets[0].data = xData;
+            timeSeriesChart.data.datasets[1].data = yData;
+            timeSeriesChart.update('none');
+
+            // Update Phase Portrait
+            phasePortraitChart.data.datasets[0].data = phaseData;
+            phasePortraitChart.update('none');
+        }
+
+        // Init
+        window.onload = updateSimulation;
+    </script>
+</body>
+</html>
